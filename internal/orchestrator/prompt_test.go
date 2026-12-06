@@ -55,7 +55,7 @@ func TestPlanTaskPromptIncludesThePreviousPlanOnReplan(t *testing.T) {
 // The harness sets the commit identity for the worktree before Claude runs;
 // this stops a helpful model from "fixing" an unfamiliar author.
 func TestSystemPromptForbidsChangingGitIdentity(t *testing.T) {
-	p := systemPrompt("acme/widgets", "agent/issue-9", "/work/widgets/issue-9")
+	p := systemPrompt("acme/widgets", "agent/issue-9", "/work/widgets/issue-9", "")
 	for _, want := range []string{"user.name", "user.email", "--author", "already set the commit identity"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("system prompt missing %q:\n%s", want, p)
@@ -100,7 +100,7 @@ func TestPRCommentTaskPromptWithoutReviews(t *testing.T) {
 }
 
 func TestPRCommentSystemPromptForbidsCreatingPRs(t *testing.T) {
-	p := prCommentSystemPrompt("acme/widgets", "agent/issue-9", "/work/widgets/issue-9")
+	p := prCommentSystemPrompt("acme/widgets", "agent/issue-9", "/work/widgets/issue-9", "")
 	for _, want := range []string{"Do NOT create branches, tags, pull requests", "already exists", "final summary"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("pr comment system prompt missing %q:\n%s", want, p)
@@ -187,5 +187,51 @@ func TestImplementTaskPromptStaysBounded(t *testing.T) {
 	const ceiling = 40000
 	if len(p) > ceiling {
 		t.Fatalf("implement prompt is %d chars, want under %d", len(p), ceiling)
+	}
+}
+
+// The harness runs the test command itself after a coding run, so the agent is
+// told so instead of running the whole suite and carrying its output in context.
+func TestCodingSystemPromptsNameTheHarnessTestCommand(t *testing.T) {
+	for name, p := range map[string]string{
+		"implement":  systemPrompt("acme/widgets", "agent/issue-9", "/work/wt", "make test"),
+		"pr-comment": prCommentSystemPrompt("acme/widgets", "agent/issue-9", "/work/wt", "make test"),
+	} {
+		if !strings.Contains(p, "`make test`") || !strings.Contains(p, "Do not run the full suite yourself") {
+			t.Errorf("%s system prompt should name the harness's test command:\n%s", name, p)
+		}
+	}
+}
+
+// With no test command the harness tests nothing, so testing is left to the agent.
+func TestCodingSystemPromptsOmitTestingWithoutACommand(t *testing.T) {
+	for name, p := range map[string]string{
+		"implement":  systemPrompt("acme/widgets", "agent/issue-9", "/work/wt", ""),
+		"pr-comment": prCommentSystemPrompt("acme/widgets", "agent/issue-9", "/work/wt", ""),
+	} {
+		if strings.Contains(p, "Testing:") {
+			t.Errorf("%s system prompt should have no testing section without a command:\n%s", name, p)
+		}
+	}
+}
+
+// An implement run with an approved plan starts from the plan's anchors rather
+// than exploring the repository again from scratch.
+func TestImplementTaskPromptStartsFromThePlan(t *testing.T) {
+	issue := gh.Issue{Number: 7, Title: "Add retry logic"}
+	withPlan := implementTaskPrompt("acme/widgets", issue, "Edit internal/foo/bar.go:42.")
+	if !strings.Contains(withPlan, "Start from the files and functions the approved plan names") {
+		t.Fatalf("implement prompt should start from the plan's anchors:\n%s", withPlan)
+	}
+	withoutPlan := implementTaskPrompt("acme/widgets", issue, "")
+	if strings.Contains(withoutPlan, "approved plan names") {
+		t.Fatalf("without a plan there are no anchors to start from:\n%s", withoutPlan)
+	}
+}
+
+func TestPlanSystemPromptAsksForPreciseAnchors(t *testing.T) {
+	p := planSystemPrompt("acme/widgets", "/work/widgets/issue-9")
+	if !strings.Contains(p, "line numbers") || !strings.Contains(p, "instead of exploring") {
+		t.Fatalf("plan system prompt should ask for precise edit anchors:\n%s", p)
 	}
 }

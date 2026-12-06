@@ -4,18 +4,16 @@
       "id": "claude-opus-5-5",
       "alias": "claude-opus-5-5",
       "roles": [
-        "plan",
-        "implement"
+        "plan"
       ],
       "priority": 1,
       "effort": {
-        "plan": "medium",
-        "implement": "medium"
+        "plan": "medium"
       }
     },
     {
-      "id": "claude-sonnet-5",
-      "alias": "sonnet",
+      "id": "claude-sonnet-5-5",
+      "alias": "claude-sonnet-5-5",
       "roles": [
         "plan",
         "implement"

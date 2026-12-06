@@ -169,6 +169,8 @@ type Options struct {
 	PermissionMode string
 	// MaxTurns maps to `--max-turns`. 0 leaves the run uncapped.
 	MaxTurns int
+	// MaxBudgetUSD maps to `--max-budget-usd`. 0 leaves the run uncapped.
+	MaxBudgetUSD float64
 	// WorkDir is the process cwd, i.e. the worktree.
 	WorkDir string
 	// Env is appended to the subprocess's inherited environment.
@@ -236,7 +238,15 @@ func (r *Runner) Run(ctx context.Context, opts Options) (*Result, error) {
 		"--strict-mcp-config",
 		"--disable-slash-commands",
 		"--exclude-dynamic-system-prompt-sections",
-		"--autocompact", "200000",
+		"--autocompact", "120000",
+		// Only the target repository's own settings and CLAUDE.md: the
+		// operator's user-level settings would otherwise load their CLAUDE.md,
+		// plugins, hooks and auto-memory into every run.
+		"--setting-sources", "project",
+		// No subagents. Each one starts cold and re-reads the repository the
+		// main session is already reading, which multiplied the cost of a
+		// single run several times over.
+		"--disallowed-tools", "Agent",
 	}
 	if opts.Model != "" {
 		args = append(args, "--model", opts.Model)
@@ -252,6 +262,9 @@ func (r *Runner) Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	if opts.MaxTurns > 0 {
 		args = append(args, "--max-turns", strconv.Itoa(opts.MaxTurns))
+	}
+	if opts.MaxBudgetUSD > 0 {
+		args = append(args, "--max-budget-usd", strconv.FormatFloat(opts.MaxBudgetUSD, 'f', -1, 64))
 	}
 	if opts.SystemPrompt != "" {
 		args = append(args, "--append-system-prompt", opts.SystemPrompt)

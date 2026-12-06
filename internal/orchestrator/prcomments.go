@@ -395,7 +395,7 @@ func (o *Orchestrator) executePRComments(ctx context.Context, log *slog.Logger, 
 	}
 
 	prompt := prCommentTaskPrompt(cand.repo, pr, pending, reviews)
-	sysPrompt := prCommentSystemPrompt(cand.repo, pr.HeadRefName, worktree)
+	sysPrompt := prCommentSystemPrompt(cand.repo, pr.HeadRefName, worktree, o.opts.Verify.Command(cand.repo, worktree))
 
 	var sessionOnce sync.Once
 	result, runErr := o.opts.Runner.Run(ctx, claude.Options{
@@ -407,6 +407,7 @@ func (o *Orchestrator) executePRComments(ctx context.Context, log *slog.Logger, 
 		Effort:         head.EffortFor(models.RoleImplement),
 		PermissionMode: cfg.Claude.PermissionMode,
 		MaxTurns:       cfg.Claude.MaxTurns,
+		MaxBudgetUSD:   cfg.Claude.MaxBudgetUSD,
 		WorkDir:        worktree,
 		ExtraArgs:      cfg.Claude.ExtraArgs,
 		LogPath:        logPath,

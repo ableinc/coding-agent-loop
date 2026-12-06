@@ -157,6 +157,11 @@ type ClaudeConfig struct {
 	// cap fails and is retried like any other failure.
 	MaxTurns     int `json:"max_turns"`
 	PlanMaxTurns int `json:"plan_max_turns"`
+	// MaxBudgetUSD caps the implement and PR-comment runs'
+	// (`--max-budget-usd`) spend; PlanMaxBudgetUSD caps the planning run. 0
+	// means no cap. Like a turn cap, a run that hits it fails and is retried.
+	MaxBudgetUSD     float64 `json:"max_budget_usd"`
+	PlanMaxBudgetUSD float64 `json:"plan_max_budget_usd"`
 	// UsagePollInterval throttles the OAuth usage endpoint, which rate-limits
 	// hard. Do not lower this below a few minutes.
 	UsagePollInterval Duration `json:"usage_poll_interval"`
@@ -257,6 +262,7 @@ func Default() Config {
 		Claude: ClaudeConfig{
 			Binary:            "claude",
 			PermissionMode:    "bypassPermissions",
+			MaxTurns:          80,
 			PlanMaxTurns:      40,
 			UsagePollInterval: Duration(15 * time.Minute),
 			UsageBackoff:      Duration(15 * time.Minute),
@@ -362,6 +368,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Claude.PlanMaxTurns < 0 {
 		return fmt.Errorf("claude.plan_max_turns must be >= 0 (0 means no cap), got %d", c.Claude.PlanMaxTurns)
+	}
+	if c.Claude.MaxBudgetUSD < 0 {
+		return fmt.Errorf("claude.max_budget_usd must be >= 0 (0 means no cap), got %g", c.Claude.MaxBudgetUSD)
+	}
+	if c.Claude.PlanMaxBudgetUSD < 0 {
+		return fmt.Errorf("claude.plan_max_budget_usd must be >= 0 (0 means no cap), got %g", c.Claude.PlanMaxBudgetUSD)
 	}
 	if c.Store.Path == "" {
 		return fmt.Errorf("store.path must be set")

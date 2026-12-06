@@ -194,8 +194,9 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"%s"}\n' 
 	}
 }
 
-// The harness must never load the operator's ambient MCP servers, skills, or
-// an unbounded conversation into every turn's system prompt — see issue #18.
+// The harness must never load the operator's ambient MCP servers, skills,
+// user-level settings, subagents, or an unbounded conversation into a run —
+// see issue #18.
 func TestRunPassesTokenReductionFlags(t *testing.T) {
 	bin := stubCLI(t, `cat > /dev/null
 for a in "$@"; do printf '%s\n' "$a" >> "$ARGS_FILE"; done
@@ -221,8 +222,9 @@ echo '`+successResult+`'
 		"--strict-mcp-config",
 		"--disable-slash-commands",
 		"--exclude-dynamic-system-prompt-sections",
-		"--autocompact",
-		"200000",
+		"--autocompact\n120000\n",
+		"--setting-sources\nproject\n",
+		"--disallowed-tools\nAgent\n",
 	} {
 		if !strings.Contains(args, want) {
 			t.Errorf("invocation should include %q, got: %s", want, args)
@@ -239,7 +241,7 @@ echo '`+successResult+`'
 	if _, err := (&Runner{}).Run(context.Background(), Options{
 		Binary: bin, LogPath: filepath.Join(t.TempDir(), "run.jsonl"),
 		Env:      []string{"ARGS_FILE=" + argsFile},
-		MaxTurns: 40,
+		MaxTurns: 40, MaxBudgetUSD: 2.5,
 	}); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -247,12 +249,17 @@ echo '`+successResult+`'
 	if err != nil {
 		t.Fatalf("stub did not record args: %v", err)
 	}
-	if args := string(got); !strings.Contains(args, "--max-turns\n40\n") {
+	args := string(got)
+	if !strings.Contains(args, "--max-turns\n40\n") {
 		t.Fatalf("want --max-turns 40, got: %s", args)
+	}
+	if !strings.Contains(args, "--max-budget-usd\n2.5\n") {
+		t.Fatalf("want --max-budget-usd 2.5, got: %s", args)
 	}
 }
 
-// Runs never restrict the tool set, and an unset MaxTurns leaves them uncapped.
+// Runs never restrict the tool set with --tools, and an unset MaxTurns or
+// MaxBudgetUSD leaves them uncapped.
 func TestRunNeverPassesToolsAndOmitsUnsetMaxTurns(t *testing.T) {
 	bin := stubCLI(t, `cat > /dev/null
 for a in "$@"; do printf '%s\n' "$a" >> "$ARGS_FILE"; done
@@ -269,8 +276,9 @@ echo '`+successResult+`'
 	if err != nil {
 		t.Fatalf("stub did not record args: %v", err)
 	}
-	if args := string(got); strings.Contains(args, "--tools") || strings.Contains(args, "--max-turns") {
-		t.Fatalf("--tools and an unset --max-turns must not reach the CLI, got: %s", args)
+	if args := string(got); strings.Contains(args, "--tools") || strings.Contains(args, "--max-turns") ||
+		strings.Contains(args, "--max-budget-usd") {
+		t.Fatalf("--tools and an unset --max-turns or --max-budget-usd must not reach the CLI, got: %s", args)
 	}
 }
 

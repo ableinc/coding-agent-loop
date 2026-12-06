@@ -205,7 +205,7 @@ func TestPlanComment(t *testing.T) {
 }
 
 func TestSystemPromptStatesTheHarnessBoundary(t *testing.T) {
-	p := systemPrompt("acme/widgets", "agent/issue-42", "/work/wt")
+	p := systemPrompt("acme/widgets", "agent/issue-42", "/work/wt", "make test")
 	for _, want := range []string{"acme/widgets", "agent/issue-42", "/work/wt", "git push", "Nobody is watching"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("system prompt missing %q", want)

@@ -680,18 +680,20 @@ func (o *Orchestrator) execute(ctx context.Context, log *slog.Logger, cand candi
 
 	var prompt, sysPrompt, permissionMode string
 	maxTurns := cfg.Claude.MaxTurns
+	maxBudget := cfg.Claude.MaxBudgetUSD
 	plan := o.approvedPlan(ctx, log, cand, runID, issue)
 	if phase == phasePlan {
 		prompt = planTaskPrompt(cand.repo, issue, plan)
 		sysPrompt = planSystemPrompt(cand.repo, worktree)
 		permissionMode = cfg.Claude.PlanPermissionMode
 		maxTurns = cfg.Claude.PlanMaxTurns
+		maxBudget = cfg.Claude.PlanMaxBudgetUSD
 	} else {
 		if strings.TrimSpace(plan) == "" {
 			log.Warn("no approved plan could be found, implementing from the issue alone")
 		}
 		prompt = implementTaskPrompt(cand.repo, issue, plan)
-		sysPrompt = systemPrompt(cand.repo, branch, worktree)
+		sysPrompt = systemPrompt(cand.repo, branch, worktree, o.opts.Verify.Command(cand.repo, worktree))
 		permissionMode = cfg.Claude.PermissionMode
 	}
 
@@ -710,6 +712,7 @@ func (o *Orchestrator) execute(ctx context.Context, log *slog.Logger, cand candi
 		Effort:         head.EffortFor(phase),
 		PermissionMode: permissionMode,
 		MaxTurns:       maxTurns,
+		MaxBudgetUSD:   maxBudget,
 		WorkDir:        worktree,
 		Env:            o.opts.Git.IdentityEnv(),
 		ExtraArgs:      cfg.Claude.ExtraArgs,

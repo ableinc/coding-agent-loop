@@ -304,7 +304,7 @@ built by one function apiece:
 
 | Function                | Used for                                                                              |
 | ------------------------ | -------------------------------------------------------------------------------------- |
-| `systemPrompt`           | system prompt for the implement run — hands over repo/branch/worktree, forbids git/GitHub mutation, states scope rules |
+| `systemPrompt`           | system prompt for the implement run — hands over repo/branch/worktree, forbids git/GitHub mutation, states scope rules, names the harness's test command (`testNote`) |
 | `planSystemPrompt`       | system prompt for the read-only plan run — same autonomy rules, but forbids edits entirely and defines what a plan must contain |
 | `prCommentSystemPrompt`  | system prompt for addressing PR review feedback — same rules as `systemPrompt`, reframed around a branch/PR that already exist |
 | `planTaskPrompt`         | task prompt for the plan run — the issue body/comments plus, on a re-plan, the previous plan and the human feedback that followed it |
@@ -335,12 +335,14 @@ result is parsed from a streamed JSONL transcript:
 ```sh
 claude --print --output-format stream-json --verbose --no-session-persistence \
   --strict-mcp-config --disable-slash-commands \
-  --exclude-dynamic-system-prompt-sections --autocompact 200000 \
+  --exclude-dynamic-system-prompt-sections --autocompact 120000 \
+  --setting-sources project --disallowed-tools Agent \
   --model <head of the role's models.json ladder> \
   --fallback-model <the rest of that ladder, comma-separated> \
   --effort <models.json "effort" for this model+role, if set> \
   --permission-mode <claude.plan_permission_mode | claude.permission_mode; omitted when empty> \
   --max-turns <claude.plan_max_turns | claude.max_turns, omitted when 0> \
+  --max-budget-usd <claude.plan_max_budget_usd | claude.max_budget_usd, omitted when 0> \
   --append-system-prompt <one of the prompts above> \
   --add-dir <the worktree>
   # + claude.extra_args, appended verbatim
@@ -356,15 +358,20 @@ one for the role, otherwise the CLI's own default applies. The terminal `type: "
 (tokens used, cost, which model actually served the run, stop reason) is what gets recorded against
 the run in SQLite.
 
-The four flags on the second line are unconditional, baked-in defaults with no config knob (see
-issue #18): the daemon shells out with the operator's own environment, so without them every run
-would inherit that operator's ambient MCP servers and skills into the system prompt on every
+The flags on the second and third lines are unconditional, baked-in defaults with no config knob
+(see issue #18): the daemon shells out with the operator's own environment, so without them every
+run would inherit that operator's ambient MCP servers, skills, settings and subagents on every
 single turn. `--strict-mcp-config` loads zero MCP servers (the harness only needs the built-in
 file/bash tools); `--disable-slash-commands` drops the skills listing, which the harness never
 invokes anyway; `--exclude-dynamic-system-prompt-sections` moves per-machine sections (cwd, env,
 git status) out of the cached system prompt and into the first user message, improving
-prompt-cache reuse; `--autocompact 200000` bounds how large the conversation grows before
-compaction, which is what caps the per-turn cache-read cost on a long run. An operator who needs
+prompt-cache reuse; `--autocompact 120000` bounds how large the conversation grows before
+compaction, which is what caps the per-turn cache-read cost on a long run. `--setting-sources
+project` loads only the target repository's own settings and `CLAUDE.md`, not the operator's
+user-level `~/.claude` ones, whose `CLAUDE.md`, plugins, hooks and auto-memory would otherwise ride
+along on every run. `--disallowed-tools Agent` removes subagents: each one starts cold and re-reads
+the repository the main session is already reading, which multiplied the cost of a run several
+times over. An operator who needs
 MCP in agent runs can still add `--mcp-config <file>` to `claude.extra_args`, which
 `--strict-mcp-config` honours.
 
@@ -372,11 +379,20 @@ Plan runs are deliberately **not** run in the CLI's own plan mode (`--permission
 mode layers its own workflow on top of the harness's prompt — fan out into parallel Explore
 subagents, then a Plan subagent, then write a plan file and call `ExitPlanMode` — and every one of
 those subagents starts cold and re-reads the repository, so a single plan cost several full
-explorations. A plan run gets the CLI's full tool set, the same as an implement run; what it may
-do without asking is governed by `claude.plan_permission_mode`. `claude.plan_max_turns` (default
-40) caps how long it may explore; `claude.max_turns` (default 0, uncapped) does the same for
-implement and PR-comment runs. A run that hits its cap fails like any other failed run — failure
-comment, back-off, one rung down the ladder — and the failure names the CLI's `error_max_turns`.
+explorations. A plan run gets the CLI's full tool set less `Agent`, the same as an implement run;
+what it may do without asking is governed by `claude.plan_permission_mode`. `claude.plan_max_turns`
+(default 40) caps how long it may explore; `claude.max_turns` (default 80) does the same for
+implement and PR-comment runs. `claude.plan_max_budget_usd` and `claude.max_budget_usd` (default 0,
+uncapped) do the same by spend. A run that hits a cap fails like any other failed run — failure
+comment, back-off, one rung down the ladder — and the failure names the CLI's `error_max_turns`
+or `error_max_budget_usd`.
+
+The plan and implement runs split the work so the repository is explored once, not twice. The plan
+prompt asks for precise anchors (files, functions, line numbers) for every edit, and an implement run
+with an approved plan is told to start from those anchors and read beyond them only where the plan
+leaves something out. The implement and PR-comment system prompts also name the test command the
+harness runs afterwards (see [Verification](#verification)), so the agent runs at most a narrow test
+mid-task rather than the whole suite.
 
 ## Responding to PR comments
 
@@ -465,8 +481,10 @@ This repository's own `config.json` is also **compiled into the binary** at buil
     "binary": "claude",
     "permission_mode": "bypassPermissions",
     "plan_permission_mode": "",
-    "max_turns": 0,
+    "max_turns": 80,
     "plan_max_turns": 40,
+    "max_budget_usd": 0,
+    "plan_max_budget_usd": 0,
     "extra_args": [],
     "usage_poll_interval": "15m",
     "usage_backoff": "15m",
@@ -528,8 +546,10 @@ This repository's own `config.json` is also **compiled into the binary** at buil
 | `claude.binary`                                        | executable name/path for the Claude Code CLI                                                                                       |
 | `claude.permission_mode`                               | passed through as `--permission-mode` for the implement run                                                                        |
 | `claude.plan_permission_mode`                          | passed through as `--permission-mode` for the planning run; default empty (no flag, the CLI's own default) — don't use `plan`, which spawns subagents (see [How Claude Code is invoked](#how-claude-code-is-invoked)) |
-| `claude.max_turns`                                     | `--max-turns` for implement and PR-comment runs; `0` (the default) means no cap                                                    |
+| `claude.max_turns`                                     | `--max-turns` for implement and PR-comment runs; default `80`, `0` means no cap                                                    |
 | `claude.plan_max_turns`                                | `--max-turns` for planning runs; default `40`, `0` means no cap                                                                    |
+| `claude.max_budget_usd`                                | `--max-budget-usd` for implement and PR-comment runs; `0` (the default) means no cap                                               |
+| `claude.plan_max_budget_usd`                           | `--max-budget-usd` for planning runs; `0` (the default) means no cap                                                               |
 | `claude.usage_poll_interval` / `usage_backoff`         | advisory OAuth usage poll cadence and 429 backoff; **must be ≥ 1m**                                                                |
 | `claude.credentials_path`                              | where the CLI's OAuth token lives, read for the advisory usage snapshot                                                            |
 | `verify.auto_detect`                                   | try `Makefile` → `go.mod` → `package.json` → `Cargo.toml` → `pyproject.toml`, in that order                                        |
@@ -574,13 +594,13 @@ hardcoded in Go — this file is the only place to update one.
     {
       "id": "claude-opus-5-5",
       "alias": "claude-opus-5-5",
-      "roles": ["plan", "implement"],
+      "roles": ["plan"],
       "priority": 1,
-      "effort": { "plan": "medium", "implement": "medium" }
+      "effort": { "plan": "medium" }
     },
     {
-      "id": "claude-sonnet-5",
-      "alias": "sonnet",
+      "id": "claude-sonnet-5-5",
+      "alias": "claude-sonnet-5-5",
       "roles": ["plan", "implement"],
       "priority": 2,
       "effort": { "plan": "medium", "implement": "medium" }

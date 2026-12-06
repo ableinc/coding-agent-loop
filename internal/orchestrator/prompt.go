@@ -35,8 +35,9 @@ const (
 //
 // It intentionally does NOT tell the agent to double-check or verify its work.
 // Current models already self-verify, and instructing it again reliably
-// produces redundant re-checking.
-func systemPrompt(repo, branch, worktree string) string {
+// produces redundant re-checking. verifyCmd is the test command the harness
+// runs after the agent finishes; see testNote.
+func systemPrompt(repo, branch, worktree, verifyCmd string) string {
 	return fmt.Sprintf(`You are running unattended as an automated coding agent.
 
 Working context:
@@ -62,7 +63,7 @@ Scope rules:
 - Deliver what the issue asks for, at the scope it intends. Do not opportunistically
   refactor, reformat, or "clean up" code the issue did not ask you to touch.
 - Follow the conventions already present in the repository.
-
+%s
 Autonomy:
 - Nobody is watching and nobody can answer a question mid-task. Do not ask for
   confirmation and do not end your turn with a proposal or a plan you did not carry out.
@@ -71,7 +72,24 @@ Autonomy:
 - If you conclude the change should not be made, make no edits and explain why.
 
 Finish with a short summary: what you changed, which files, and anything a reviewer
-should look at closely.`, repo, branch, worktree)
+should look at closely.`, repo, branch, worktree, testNote(verifyCmd))
+}
+
+// testNote tells a coding run that the harness runs the repository's test
+// command once the agent is done, so the agent does not spend turns running
+// the whole suite itself and carrying its output in context from then on. It
+// is "" when the harness has no test command, which leaves testing to the
+// agent's own judgment.
+func testNote(verifyCmd string) string {
+	if strings.TrimSpace(verifyCmd) == "" {
+		return ""
+	}
+	return fmt.Sprintf(`
+Testing:
+- The harness runs `+"`%s`"+` in the worktree after you finish and reports the result on
+  the pull request. Do not run the full suite yourself. If you need feedback mid-task,
+  run only the narrowest test that covers what you changed.
+`, verifyCmd)
 }
 
 // planSystemPrompt states the rules for the read-only planning pass: produce
@@ -94,8 +112,10 @@ Autonomy:
   say so in the plan, rather than stalling on it.
 
 Your final message IS the plan. Write it in markdown, and make it concrete:
-- Name the actual files you would change and, where relevant, the functions or
-  helpers already in the repository that the change should reuse.
+- Name the actual files you would change and, for each one, the functions, types or
+  line numbers where the edits go, plus the helpers already in the repository that the
+  change should reuse. The implementer starts from these anchors instead of exploring
+  the repository again, so make them precise.
 - Describe the approach step by step, in enough detail that a reviewer can judge it
   without reading the code themselves.
 - Call out anything risky, ambiguous, or that needs a design decision from the
@@ -110,7 +130,7 @@ change.`, repo, worktree)
 // feedback on an already-open pull request: the same rules as systemPrompt,
 // reframed around a branch and PR that already exist rather than one about
 // to be created.
-func prCommentSystemPrompt(repo, branch, worktree string) string {
+func prCommentSystemPrompt(repo, branch, worktree, verifyCmd string) string {
 	return fmt.Sprintf(`You are running unattended as an automated coding agent.
 
 Working context:
@@ -133,7 +153,7 @@ Scope rules:
 - Address every comment listed below, at the scope it asks for. Do not opportunistically
   refactor, reformat, or "clean up" code the comments did not ask you to touch.
 - Follow the conventions already present in the repository.
-
+%s
 Autonomy:
 - Nobody is watching and nobody can answer a question mid-task. Do not ask for
   confirmation and do not end your turn with a proposal you did not carry out.
@@ -144,7 +164,7 @@ Autonomy:
 
 Finish with a short summary addressing each comment in turn: what you changed (or why
 you didn't), and anything a reviewer should look at closely. This summary is posted
-back to the pull request.`, repo, branch, worktree)
+back to the pull request.`, repo, branch, worktree, testNote(verifyCmd))
 }
 
 // prCommentTaskPrompt renders the PR and its triggering comments into the
@@ -202,8 +222,9 @@ func prCommentTaskPrompt(repo string, pr gh.PullRequest, comments []gh.PRComment
 	}
 
 	b.WriteString("\nAddress every comment listed above. If one is a question rather than a change " +
-		"request, answer it in your final summary instead of editing code for it. Read the relevant " +
-		"parts of the repository before editing, then make the change.\n")
+		"request, answer it in your final summary instead of editing code for it. Start from the files " +
+		"and lines the comments point to, read beyond them only where a comment needs more context, " +
+		"then make the change.\n")
 	return b.String()
 }
 
@@ -281,7 +302,7 @@ func planTaskPrompt(repo string, issue gh.Issue, previousPlan string) string {
 			"instead of approving this plan. Revise the plan to address it; keep whatever still holds.\n")
 	}
 
-	b.WriteString("\nRead the relevant parts of the repository, then write the plan.\n")
+	b.WriteString("\nRead only the parts of the repository the change touches, then write the plan.\n")
 	return b.String()
 }
 
@@ -299,6 +320,11 @@ func implementTaskPrompt(repo string, issue gh.Issue, plan string) string {
 			"demonstrably wrong, and say so in your final summary.\n\n")
 		b.WriteString(truncate(plan, maxPlanChars))
 		b.WriteString("\n")
+		// The plan run already explored the repository and wrote down where
+		// the edits go; exploring it again from scratch pays for that twice.
+		b.WriteString("\nStart from the files and functions the approved plan names. Read beyond them only " +
+			"where the plan leaves something out, then make the change.\n")
+		return b.String()
 	}
 
 	b.WriteString("\nRead the relevant parts of the repository before editing, then make the change.\n")
